@@ -793,6 +793,59 @@ def test_missing_report_input_has_actionable_safe_error(pg_setup, monkeypatch, c
     assert settings.database_url not in error["message"]
 
 
+def test_monthly_api_accepts_oversized_november_input(pg_setup):
+    from fastapi.testclient import TestClient
+
+    from aiops.api import create_app
+    from aiops.reporting.store import encoded
+
+    settings, service, config = pg_setup
+    report = FakeProvider().analyze(AnalysisRequest("{}")).model_dump(mode="json")
+    health_probes = {
+        "status": "observed",
+        "services": [
+            {"service": f"service-{index}", "current": {"samples": 288, "mean_ms": 50}}
+            for index in range(50)
+        ],
+    }
+    expected = {}
+    with psycopg.connect(settings.database_url, autocommit=True) as conn:
+        for day in range(1, 31):
+            date = f"2026-11-{day:02d}"
+            prepared = seed(service, day=date, suffix=date)
+            report_id = prepared["report_id"]
+            expected[date] = report_id
+            source = json.loads(Path(prepared["input"]).read_text())
+            source["scheduled_health_probes"] = health_probes
+            conn.execute(
+                """UPDATE public.aiops_report_versions
+                   SET status='COMPLETED', result_json=%s, input_json=%s
+                   WHERE report_id=%s""",
+                (psycopg.types.json.Jsonb(report), psycopg.types.json.Jsonb(source), report_id),
+            )
+
+    with TestClient(create_app(settings, token="test-key", sources_config=config)) as client:
+        response = client.post(
+            "/v1/reports",
+            headers={"X-AIOps-Key": "test-key"},
+            json={"type": "monthly", "date": "2026-11-01"},
+        )
+    assert response.status_code == 202
+    job = response.json()
+    assert job["job_id"] and job["status"] == "PENDING"
+    store = PostgresReportStore(settings.data_dir / "reports", settings)
+    try:
+        row = store.row(job["report_id"])
+    finally:
+        store.close()
+    snapshot = json.loads(row["input_json"])
+    assert len(encoded(snapshot).encode()) <= 90_000
+    assert len(snapshot["daily_reports"]) == 30
+    assert all("scheduled_health_probes" not in child for child in snapshot["daily_reports"])
+    assert {child["date"]: child["report_id"] for child in snapshot["daily_reports"]} == expected
+    assert json.loads(row["manifest_json"])["daily_report_ids"] == expected
+
+
 def test_http_api_enqueues_executes_and_exposes_result_without_airflow_files(pg_setup):
     from fastapi.testclient import TestClient
 

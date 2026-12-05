@@ -64,12 +64,35 @@ def fit_input(snapshot, limit):
                     continue
                 long = [child for child in children if len(child["summary"]) > 160]
                 if not long:
+                    if children and snapshot.get("analysis_type") == "monthly":
+                        return fit_monthly_daily_reports(snapshot, limit)
                     raise ValueError("report metadata exceeds configured input limit")
                 child = max(long, key=lambda item: len(item["summary"]))
                 child["summary"] = child["summary"][
                     : max(160, len(child["summary"]) // 2)
                 ]
     return snapshot
+
+
+def fit_monthly_daily_reports(snapshot, limit):
+    """Keep a compact brief for each day, falling back to report references."""
+    for child in snapshot["daily_reports"]:
+        child["summary"] = child["summary"][:80]
+    for fields in (
+        (
+            "report_id", "date", "severity", "coverage_complete",
+            "additional_collected_data", "observed_totals", "summary",
+        ),
+        ("report_id", "date", "severity", "summary"),
+        ("report_id", "date"),
+    ):
+        snapshot["daily_reports"] = [
+            {key: child[key] for key in fields if key in child}
+            for child in snapshot["daily_reports"]
+        ]
+        if len(encoded(snapshot).encode()) <= limit:
+            return snapshot
+    raise ValueError("report metadata exceeds configured input limit")
 
 
 def has_input(snapshot):
