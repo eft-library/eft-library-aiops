@@ -30,6 +30,9 @@ def fit_input(snapshot, limit):
             snapshot["error_groups"].pop()
         elif snapshot.get("metrics"):
             snapshot["metrics"].pop()
+        elif snapshot.get("api_performance", {}).get("routes"):
+            performance = snapshot["api_performance"]
+            performance["omitted_requests"] += performance["routes"].pop()["request_count"]
         elif snapshot.get("operator_evaluations", {}).get("items"):
             evaluation = snapshot["operator_evaluations"]
             evaluation["items"].pop()
@@ -157,6 +160,9 @@ def validate_references(result, snapshot):
                         and math.isfinite(value[key])
                         for key in ("max_response_time_ms", "mean_response_time_ms")
                     ) for value in snapshot.get("http_summary", {}).values()
+                ) or any(
+                    route["request_count"] >= 2
+                    for route in snapshot.get("api_performance", {}).get("routes", [])
                 )
             ):
                 raise ProviderError(ErrorKind.OUTPUT)

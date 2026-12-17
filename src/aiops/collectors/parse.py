@@ -44,6 +44,10 @@ STACK_TAIL = re.compile(
     r"^\s*(?:[}\]](?:[,;])?\s*$|(?:digest|code|cause|errno|syscall|address|port):)"
 )
 FASTAPI_LATENCY = re.compile(r"\s-\s(\d+(?:\.\d+)?)(ms|s)\s*$")
+API_PERFORMANCE = re.compile(
+    r"^(?:\[?(?:TRACE|DEBUG|INFO|WARNING|ERROR|CRITICAL|FATAL)\]?\s*(?:-\s*)?)?"
+    r"api_performance\s+"
+)
 WRAPPED = re.compile(
     r"^\[(?P<stamp>\d{4}[-/]\d{2}[-/]\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2}|\s+[+-]\d{4})?)\] ?(?P<body>.*)$"
 )
@@ -58,6 +62,38 @@ def log_body(line):
         line,
     )
     return line[prefix.end() :] if prefix else line
+
+
+def parse_api_performance(payload):
+    try:
+        data = json.loads(payload)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    method, route, status = (data.get(key) for key in ("method", "route", "status"))
+    if (
+        not isinstance(method, str)
+        or not re.fullmatch(r"[A-Z]{1,20}", method)
+        or not isinstance(route, str)
+        or not re.fullmatch(r"/[^\s?#]{0,511}", route)
+        or type(status) is not int
+        or not 100 <= status < 600
+    ):
+        return None
+    # Keep the API version while applying filesystem path masking to the rest.
+    version_prefix = re.match(r"^/api/user/v[1-9]\d?(?=/|$)", route)
+    safe_route = version_prefix[0] + mask(route[version_prefix.end():]) if version_prefix else mask(route)
+    result = {"method": method, "route": safe_route, "status": status}
+    for key in ("response_bytes", "db_queries", "external_calls"):
+        value = data.get(key)
+        if type(value) is int and 0 <= value < 2**63:
+            result[key] = value
+    for key in ("duration_ms", "db_ms", "external_ms", "kafka_ms"):
+        value = data.get(key)
+        if type(value) in (int, float) and 0 <= value <= 1e308:
+            result[key] = value
+    return result if "duration_ms" in result else None
 
 
 def timestamp(text: str, timezone: str) -> datetime | None:
@@ -215,9 +251,16 @@ def normalize(lines, *, service: str, path: str, timezone: str, source_type: str
                     level = value
         except (ValueError, RecursionError):
             pass
-        status = HTTP.search(text)
-        npm = NPM_HTTP.search(text)
-        npm_access = NPM_ACCESS.match(first_line)
+        performance = API_PERFORMANCE.match(body) if service == "fastapi" else None
+        if performance:
+            parsed = parse_api_performance(body[performance.end():])
+            if parsed is not None:
+                meta["api_performance"] = parsed
+            else:
+                meta["api_performance_parse_failed"] = True
+        status = HTTP.search(text) if not performance else None
+        npm = NPM_HTTP.search(text) if not performance else None
+        npm_access = NPM_ACCESS.match(first_line) if not performance else None
         if status or npm or npm_access:
             code = int(
                 (npm_access["pair"] or npm_access["single"])
@@ -231,7 +274,7 @@ def normalize(lines, *, service: str, path: str, timezone: str, source_type: str
                 level = "WARNING"
             elif level == "UNKNOWN" or npm_access:
                 level = "INFO"
-        latency = LATENCY.search(first_line)
+        latency = LATENCY.search(first_line) if not performance else None
         trailing_latency = (
             FASTAPI_LATENCY.search(first_line)
             if service == "fastapi" and status

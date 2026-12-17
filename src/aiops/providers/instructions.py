@@ -22,6 +22,11 @@ were seconds, already converted to ms. Respect time ranges and measurement scope
 Performance analysis: use supplied metric min/max/mean/sample counts and measured HTTP
 latency. Compare only compatible targets, units and intervals. No baseline, thresholds,
 percentiles, trend, throughput, error rate, database wait or Kafka lag may be invented.
+api_performance contains measured FastAPI request counts and p95 by method and route.
+Use each route's request count to qualify its p95. Access-log counts may cover the same
+requests, so never add them together. Breakdown means use the supplied per-field sample
+counts. Timings may overlap, so they do not establish a breakdown of wall-clock latency
+or identify the individual external dependency. Account for omitted or invalid records.
 A single sample cannot establish a trend; counter totals cannot establish per-second
 rates without intervals. nginx disk buffering alone does not establish a bottleneck.
 For each section use status ISSUES_OBSERVED for evidenced issues (with nonempty findings),

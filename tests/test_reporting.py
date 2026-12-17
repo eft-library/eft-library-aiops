@@ -7,6 +7,7 @@ import yaml
 
 from aiops.cli import main
 from aiops.collectors.models import Batch, Coverage, Event, Metric, TimeRange
+from aiops.collectors.parse import normalize
 from aiops.collectors.store import BatchStore
 from aiops.config import Settings
 from aiops.providers.base import AnalysisResult, ErrorKind, ProviderError
@@ -85,7 +86,9 @@ def add_batch(
 ):
     collected_at = collected_at or datetime(2026, 10, 27, 12, tzinfo=SEOUL)
     values = [
-        Event(
+        stamp.model_copy(update={"event_id": f"{batch_id}:evt-{i}"})
+        if isinstance(stamp, Event)
+        else Event(
             event_id=f"{batch_id}:evt-{i}",
             timestamp=stamp,
             service="fastapi",
@@ -173,6 +176,51 @@ def test_daily_uses_all_events_not_representative_snapshot(reporting):
     assert data["period"]["end"] == "2026-10-28T00:00:00+09:00"
     assert data["data_quality"]["complete"] is True
     assert content(result, "manifest")["batch_ids"] == ["batch-one"]
+
+
+def test_daily_summarizes_fastapi_performance_without_recounting_access_logs(reporting):
+    service, _ = reporting
+    prefix = "2026-10-27 09:06:43 - INFO - "
+    access = prefix + '"GET /api/user/v3/user-info HTTP/1.1" 200 - 0.154s'
+    lines = [access, prefix + "api_performance {broken}"]
+    for duration in range(1, 21):
+        lines.append(prefix + "api_performance " + json.dumps({
+            "method": "GET",
+            "route": "/api/user/v3/user-info",
+            "status": 200,
+            "duration_ms": duration,
+            "db_ms": 0,
+            "external_ms": duration - 1,
+            "kafka_ms": float("nan"),
+        }))
+    events = list(normalize(
+        [(line, False) for line in lines],
+        service="fastapi",
+        path="app.log",
+        timezone="Asia/Seoul",
+        source_type="file",
+    ))
+    add_batch(service, "batch-performance", events)
+    data = content(service.execute("daily", "2026-10-27"))
+    assert data["http_summary"]["fastapi"]["status_counts"] == {"200": 1}
+    assert data["http_summary"]["fastapi"]["latency_samples"] == 1
+    performance = data["api_performance"]
+    assert performance["invalid_events"] == 1
+    assert performance["omitted_requests"] == 0
+    assert performance["routes"] == [{
+        "service": "fastapi",
+        "method": "GET",
+        "route": "/api/user/v3/user-info",
+        "request_count": 20,
+        "status_counts": {"200": 20},
+        "p95_response_time_ms": 19,
+        "max_response_time_ms": 20,
+        "breakdown": {
+            "db_ms": {"samples": 20, "mean": 0.0},
+            "external_ms": {"samples": 20, "mean": 9.5},
+        },
+        "evidence_ids": ["batch-performance:evt-21"],
+    }]
 
 
 def test_unknown_timestamp_not_assigned_a_date(reporting):

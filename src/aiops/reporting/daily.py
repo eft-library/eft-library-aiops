@@ -8,6 +8,25 @@ from aiops.reporting.periods import day_for
 from aiops.reporting.selection import IMPORTANCE, balanced_groups
 
 IMPORTANT = {"WARNING", "ERROR", "FATAL", "CRITICAL"}
+PERFORMANCE_FIELDS = ("db_queries", "db_ms", "external_calls", "external_ms", "kafka_ms", "response_bytes")
+
+
+def summarize_route(key, durations, statuses, breakdown, evidence_id):
+    durations.sort()
+    return {
+        "service": key[0],
+        "method": key[1],
+        "route": key[2],
+        "request_count": len(durations),
+        "status_counts": dict(statuses),
+        "p95_response_time_ms": durations[math.ceil(0.95 * len(durations)) - 1],
+        "max_response_time_ms": durations[-1],
+        "breakdown": {
+            field: {"samples": count, "mean": mean}
+            for field, (count, mean) in breakdown.items()
+        },
+        "evidence_ids": [evidence_id],
+    }
 
 
 def daily_input(collection, period, expected_services, interval):
@@ -20,6 +39,8 @@ def daily_input(collection, period, expected_services, interval):
         defaultdict(list),
     )
     metric_stats, unknown = {}, 0
+    api_routes = {}
+    omitted_performance, invalid_performance = 0, 0
     failures, warnings = Counter(), Counter()
     successful_slots = defaultdict(set)
     observed_slots = set()
@@ -62,6 +83,26 @@ def daily_input(collection, period, expected_services, interval):
             decoding_errors += int(bool(event.metadata.get("encoding_error")))
             total_events += 1
             counts[event.service][event.level] += 1
+            if event.metadata.get("api_performance_parse_failed"):
+                invalid_performance += 1
+            performance = event.metadata.get("api_performance")
+            if performance:
+                key = (event.service, performance["method"], performance["route"])
+                if key in api_routes or len(api_routes) < 200:
+                    durations, statuses, breakdown, slowest = api_routes.setdefault(
+                        key, ([], Counter(), {}, [0, event.event_id])
+                    )
+                    duration = performance["duration_ms"]
+                    durations.append(duration)
+                    statuses[str(performance["status"])] += 1
+                    if duration > slowest[0]:
+                        slowest[:] = [duration, event.event_id]
+                    for field in PERFORMANCE_FIELDS:
+                        if field in performance:
+                            count, mean = breakdown.get(field, (0, 0.0))
+                            breakdown[field] = (count + 1, mean + (performance[field] - mean) / (count + 1))
+                else:
+                    omitted_performance += 1
             sample = representatives[event.service]
             if len(sample) < 10:
                 sample.append(event.model_dump(mode="json"))
@@ -195,6 +236,11 @@ def daily_input(collection, period, expected_services, interval):
         "collection_failures": dict(failures),
         "collection_warnings": dict(warnings),
     }
+    route_summaries = [
+        summarize_route(key, durations, statuses, breakdown, slowest[1])
+        for key, (durations, statuses, breakdown, slowest) in sorted(api_routes.items())
+    ]
+    route_summaries.sort(key=lambda route: route["p95_response_time_ms"], reverse=True)
     manifest = {
         "schema_version": 1,
         "period": period.as_dict(),
@@ -234,4 +280,13 @@ def daily_input(collection, period, expected_services, interval):
             f"Additional untracked error occurrences after the group cap: {omitted_groups}.",
         ],
     }
+    if route_summaries or invalid_performance:
+        snapshot["api_performance"] = {
+            "routes": route_summaries,
+            "omitted_requests": omitted_performance,
+            "invalid_events": invalid_performance,
+        }
+        snapshot["limitations"].append(
+            "API performance counts come from api_performance events and may overlap with access log counts."
+        )
     return snapshot, manifest
