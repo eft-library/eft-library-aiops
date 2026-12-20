@@ -458,3 +458,49 @@ def test_input_and_output_limits_keep_newest_whole_utf8_lines():
     assert snapshot['observations'][0]['data']['text'].endswith('가장 최근 완료 기록')
     assert snapshot['observations'][0]['status'] == 'partial'
     assert 'investigation_input_limit' in snapshot['observations'][0]['data']['truncation_reasons']
+
+
+def test_rejected_handoff_regenerates_once_with_masked_diagnostics(tmp_path, monkeypatch):
+    from aiops.providers.base import AnalysisRequest
+    from aiops.providers.validation import analyze_validated
+
+    monkeypatch.setenv("PRIVATE_TOKEN", "secret-test-value")
+    settings = Settings(data_dir=tmp_path)
+    snapshot = {"report_id": "daily-2020-01-01-v0001", "observations": []}
+    calls = []
+
+    def analyze(request, timeout):
+        calls.append(request)
+        result = guide(snapshot["report_id"])
+        if len(calls) == 1:
+            result.report.summary = "secret-test-value"
+            result.report.operator_handoff = None
+        return result
+
+    result = analyze_validated(settings, AnalysisRequest(json.dumps(snapshot)), analyze, validate_result)
+    assert result.report.operator_handoff is not None
+    assert len(calls) == 2
+    assert calls[0].snapshot == calls[1].snapshot
+    assert "operator_handoff" in calls[1].correction
+    files = list((tmp_path / "invalid-output").glob("*.json"))
+    assert len(files) == 1
+    assert files[0].stat().st_mode & 0o777 == 0o600
+    diagnostic = json.loads(files[0].read_text())
+    assert "secret-test-value" not in diagnostic["response"]
+    assert "[REDACTED]" in diagnostic["response"]
+
+
+def test_new_handoff_schema_disallows_legacy_nulls():
+    from aiops.investigation.models import NewInvestigationReport
+
+    schema = NewInvestigationReport.model_json_schema()
+    assert "operator_handoff" in schema["required"]
+    assert schema["properties"]["operator_handoff"]["$ref"].endswith("/Handoff")
+    issue = schema["$defs"]["NewIssue"]
+    assert "automatic_review" in issue["required"]
+    response = schema["$defs"]["NewResponse"]
+    assert {"expected_effect", "side_effects", "pre_checks"} <= set(response["required"])
+    payload = guide().report.model_dump()
+    payload["operator_handoff"] = None
+    with pytest.raises(ValueError):
+        NewInvestigationReport.model_validate(payload)

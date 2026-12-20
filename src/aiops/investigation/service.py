@@ -6,7 +6,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 from aiops.investigation.models import (
-    INSTRUCTIONS, PLANNING_INSTRUCTIONS, InvestigationReport, InvestigationResult,
+    INSTRUCTIONS, PLANNING_INSTRUCTIONS, NewInvestigationReport, InvestigationResult,
     PlanningReport, PlanningResult,
 )
 from aiops.collectors.config import load_config
@@ -16,6 +16,7 @@ from aiops.investigation.store import POLICY_HASH, InvestigationStore
 from aiops.providers.base import AnalysisRequest, ErrorKind, ProviderError
 from aiops.providers.codex import CodexProvider
 from aiops.providers.progress import PublicProgress
+from aiops.providers.validation import analyze_validated
 from aiops.storage.postgres import WORKER_LOCK, advisory_lock
 
 
@@ -84,25 +85,26 @@ def prepare_input(parent, observations, limit):
 
 def validate_result(result, snapshot):
     result = InvestigationResult.model_validate(result.model_dump())
-    if len(encoded(result.model_dump()).encode()) > 150000:
-        raise ProviderError(ErrorKind.OUTPUT)
+    size = len(encoded(result.model_dump()).encode())
+    if size > 150000:
+        raise ProviderError(ErrorKind.OUTPUT, f"Report is {size} UTF-8 bytes; maximum is 150000. Shorten findings and responses.")
     if result.report.operator_handoff is None:
-        raise ProviderError(ErrorKind.OUTPUT)
+        raise ProviderError(ErrorKind.OUTPUT, "operator_handoff must be present and non-null.")
     if any(response.expected_effect is None or response.side_effects is None or response.pre_checks is None
            for issue in result.report.findings for response in issue.responses):
-        raise ProviderError(ErrorKind.OUTPUT)
+        raise ProviderError(ErrorKind.OUTPUT, "Every response requires non-null expected_effect, side_effects and pre_checks.")
     allowed = {snapshot['report_id'], *(o['observation_id'] for o in snapshot['observations'])}
     if result.report.operator_handoff.urgency == 'ACT_NOW':
         current = {item['observation_id'] for item in snapshot['observations']
                    if item.get('status') == 'observed' and item.get('probe') not in {'historical_logs', 'incident_logs', 'source_code'}}
         if not any(ref in current for action in result.report.operator_handoff.first_actions for ref in action.evidence_ids):
-            raise ProviderError(ErrorKind.OUTPUT)
+            raise ProviderError(ErrorKind.OUTPUT, "ACT_NOW requires a first action citing an observed current probe; otherwise select a justified urgency.")
     if any(issue.automatic_review is None for issue in result.report.findings):
-        raise ProviderError(ErrorKind.OUTPUT)
+        raise ProviderError(ErrorKind.OUTPUT, "Every finding requires non-null automatic_review.")
     references = [ref for issue in result.report.findings for ref in issue.evidence_ids]
     references += [ref for action in result.report.operator_handoff.first_actions for ref in action.evidence_ids]
     if any(ref not in allowed for ref in references):
-        raise ProviderError(ErrorKind.OUTPUT)
+        raise ProviderError(ErrorKind.OUTPUT, "All evidence_ids must refer to the supplied report_id or observation_id values.")
     return result
 
 
@@ -188,9 +190,14 @@ def run_once(settings, sources_config, *, investigation_id=None, provider=None, 
                 snapshot['stage'] = 'operator_handoff'
                 snapshot = bound_snapshot(snapshot, settings.max_input_bytes)
                 store.save_input(job, worker_id, snapshot)
-                model = provider or CodexProvider(replace(settings, model=job['model'], timeout=remaining()),
-                    instructions=INSTRUCTIONS, report_type=InvestigationReport, result_type=InvestigationResult)
-                result = validate_result(model.analyze(AnalysisRequest(encoded(snapshot))), snapshot)
+                def analyze(request, timeout):
+                    model = provider or CodexProvider(replace(settings, model=job['model'], timeout=timeout),
+                        instructions=INSTRUCTIONS + '\nKeep the entire JSON result under 150000 UTF-8 bytes.',
+                        report_type=NewInvestigationReport, result_type=InvestigationResult)
+                    return model.analyze(request)
+
+                result = analyze_validated(settings, AnalysisRequest(encoded(snapshot)), analyze,
+                                           validate_result, deadline=deadline)
                 # Model output may repeat probe/legacy secrets: mask again before storage.
                 result = InvestigationResult.model_validate(clean(result.model_dump()))
                 guard.execute('SELECT 1')

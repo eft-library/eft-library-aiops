@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from aiops.providers.base import AnalysisRequest, ErrorKind, ProviderError
 from aiops.providers.codex import CodexProvider
+from aiops.providers.validation import analyze_validated
 from aiops.reporting.service import ReportingService, validate_references
 from aiops.storage.jobs import JobQueue
 from aiops.storage.postgres import WORKER_LOCK, advisory_lock
@@ -70,17 +71,23 @@ class Worker:
                         job, self.worker_id, error="stale_input"
                     )
                 else:
-                    provider = self.provider or CodexProvider(
-                        replace(self.settings, model=policy["model"])
-                    )
-                    request = AnalysisRequest(row["input_json"])
-                    if on_event is not None and callable(getattr(provider, "analyze_stream", None)):
-                        result = provider.analyze_stream(request, on_event, cancel=cancel)
-                    else:
-                        result = provider.analyze(request)
-                    if on_event is not None:
-                        on_event({"event": "worker.validating", "job_id": str(job["job_id"])})
-                    validate_references(result, json.loads(row["input_json"]))
+                    request = AnalysisRequest(row["input_json"], report_id=row["report_id"])
+                    def analyze(request, timeout):
+                        model = self.provider
+                        if model is None:
+                            model = CodexProvider(replace(self.settings, model=policy["model"], timeout=timeout))
+                        elif callable(getattr(model, "with_timeout", None)):
+                            model = model.with_timeout(timeout)
+                        if on_event is not None and callable(getattr(model, "analyze_stream", None)):
+                            return model.analyze_stream(request, on_event, cancel=cancel)
+                        return model.analyze(request)
+
+                    def validate(result, snapshot):
+                        if on_event is not None:
+                            on_event({"event": "worker.validating", "job_id": str(job["job_id"])})
+                        validate_references(result, snapshot)
+
+                    result = analyze_validated(self.settings, request, analyze, validate)
                     self.guard.execute("SELECT 1")
                     outcome = self.queue.finish(
                         job, self.worker_id, result=result.model_dump()

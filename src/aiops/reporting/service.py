@@ -8,6 +8,7 @@ from aiops.collectors.config import load_config
 from aiops.collectors.store import BatchStore, collector_lock
 from aiops.data_permissions import data_directory
 from aiops.providers.base import AnalysisRequest, ErrorKind, ProviderError
+from aiops.providers.validation import analyze_validated
 from aiops.reporting.daily import daily_input
 from aiops.reporting.periods import for_period
 from aiops.reporting.selection import trim_daily_detail
@@ -127,13 +128,13 @@ def validate_references(result, snapshot):
     sections = [result.report.incident_analysis, result.report.performance_analysis]
     if snapshot.get("analysis_type") == "daily" and snapshot.get("analysis_sections"):
         if any(section is None for section in sections):
-            raise ProviderError(ErrorKind.OUTPUT)
+            raise ProviderError(ErrorKind.OUTPUT, "Daily analysis requires incident_analysis and performance_analysis.")
     findings = list(result.report.findings)
     for section in sections:
         if section is None:
             continue
         if section.status == "ISSUES_OBSERVED" and not section.findings:
-            raise ProviderError(ErrorKind.OUTPUT)
+            raise ProviderError(ErrorKind.OUTPUT, "ISSUES_OBSERVED requires at least one finding.")
         if section.status == "NO_ISSUES_OBSERVED":
             probes = snapshot.get("scheduled_health_probes")
             if section is result.report.performance_analysis and probes and (
@@ -145,9 +146,9 @@ def validate_references(result, snapshot):
                     for service in probes.get("services", [])
                 )
             ):
-                raise ProviderError(ErrorKind.OUTPUT)
+                raise ProviderError(ErrorKind.OUTPUT, "Performance NO_ISSUES_OBSERVED requires complete scheduled health samples.")
             if not snapshot.get("data_quality", {}).get("complete"):
-                raise ProviderError(ErrorKind.OUTPUT)
+                raise ProviderError(ErrorKind.OUTPUT, "NO_ISSUES_OBSERVED requires complete data quality.")
             if snapshot.get("analysis_type") == "daily" and section is result.report.performance_analysis and not (
                 any(
                     value.get("samples", 0) >= 2 and any(
@@ -165,12 +166,12 @@ def validate_references(result, snapshot):
                     for route in snapshot.get("api_performance", {}).get("routes", [])
                 )
             ):
-                raise ProviderError(ErrorKind.OUTPUT)
+                raise ProviderError(ErrorKind.OUTPUT, "Performance NO_ISSUES_OBSERVED requires sufficient measured performance data.")
         if any(not finding.evidence_ids for finding in section.findings):
-            raise ProviderError(ErrorKind.OUTPUT)
+            raise ProviderError(ErrorKind.OUTPUT, "Every section finding requires evidence_ids.")
         findings.extend(section.findings)
     if any(evidence not in allowed for finding in findings for evidence in finding.evidence_ids):
-        raise ProviderError(ErrorKind.OUTPUT)
+        raise ProviderError(ErrorKind.OUTPUT, "All evidence_ids must be present in the supplied snapshot.")
 
 
 def brief(row):
@@ -289,10 +290,18 @@ class ReportingService:
                         raise ValueError("analysis provider required")
                     self.reports.status(row["report_id"], "RUNNING")
                     try:
-                        result = self.provider.analyze(
-                            AnalysisRequest(row["input_json"])
+                        from aiops.providers.codex import CodexProvider
+
+                        def analyze(request, timeout):
+                            provider = self.provider
+                            if isinstance(provider, CodexProvider):
+                                provider = provider.with_timeout(timeout)
+                            return provider.analyze(request)
+
+                        result = analyze_validated(
+                            self.settings, AnalysisRequest(row["input_json"], report_id=row["report_id"]),
+                            analyze, validate_references,
                         )
-                        validate_references(result, json.loads(row["input_json"]))
                         row = self.reports.status(
                             row["report_id"], "COMPLETED", result=result.model_dump()
                         )

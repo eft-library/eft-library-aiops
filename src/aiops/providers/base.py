@@ -19,8 +19,9 @@ class ErrorKind(StrEnum):
 
 
 class ProviderError(Exception):
-    def __init__(self, kind: ErrorKind):
+    def __init__(self, kind: ErrorKind, detail: str | None = None):
         self.kind = kind
+        self.detail = detail
         super().__init__(kind.value)
 
 
@@ -55,6 +56,8 @@ class Report(BaseModel):
 @dataclass(frozen=True)
 class AnalysisRequest:
     snapshot: str
+    correction: str | None = None
+    report_id: str | None = None
 
 
 class AnalysisResult(BaseModel):

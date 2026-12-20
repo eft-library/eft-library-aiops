@@ -69,6 +69,24 @@ class InvestigationReport(Strict):
     operator_handoff: Handoff | None = None
 
 
+# New model output must provide the full handoff. Legacy stored reports retain
+# their nullable fields for backward-compatible display and parsing.
+class NewResponse(Response):
+    expected_effect: str = Field(max_length=1500)
+    side_effects: list[str] = Field(max_length=8)
+    pre_checks: list[str] = Field(max_length=8)
+
+
+class NewIssue(Issue):
+    automatic_review: AutomaticReview
+    responses: list[NewResponse] = Field(min_length=1, max_length=6)
+
+
+class NewInvestigationReport(InvestigationReport):
+    findings: list[NewIssue] = Field(max_length=12)
+    operator_handoff: Handoff
+
+
 class InvestigationResult(Strict):
     job_id: str
     provider: str

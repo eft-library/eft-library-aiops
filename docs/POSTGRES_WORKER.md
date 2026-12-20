@@ -182,7 +182,8 @@ journalctl -u eft-aiops-worker -n 50 --no-pager
 우선순위는 critical > high > normal > low이고, 실행 중 작업은 선점하지 않는다. 기본 최대 3회 시도다.
 
 - network/execution/timeout/interrupted: 남은 시도가 있으면 30초, 60초… 지수 백오프(최대 1시간)로 PENDING. 최종 timeout은 TIMEOUT, 다른 실패는 FAILED.
-- authentication/rate_limit/invalid_output/configuration: 자동 재시도하지 않음. 인증/한도 오류는 상시 Worker도 멈춤.
+- 일간·주간·월간 보고서 출력 검증 실패 시 같은 입력과 검증 사유로 남은 시간 안에서 최대 한 번 다시 생성. 검증 사유는 로그에 기록하고 마스킹한 최종 응답은 데이터 디렉터리의 `invalid-output/`에 접근 권한 0600으로 저장.
+- authentication/rate_limit/invalid_output/configuration: 큐에서 자동 재시도하지 않음. 인증/한도 오류는 상시 Worker도 멈춤.
 - busy: 실제 AI 시도로 계산하지 않고 5초 후 다시 대기.
 - stale_input: CANCELLED. 원래 입력을 바꾸지 않고 새 기간 입력을 준비·submit해야 함.
 
