@@ -128,29 +128,7 @@ uv sync --locked
 
 명령은 프로젝트 루트에서 실행합니다. `uv run`은 프로젝트 가상환경을 사용하므로 별도 활성화가 필요하지 않습니다.
 
-기존 `.env`가 없다면 [.env.example](.env.example)을 참고해 작성합니다. 아래 `<...>`는 예시 자리 표시자이며 실제 값으로 바꿔야 합니다. 운영 주소·포트·계정·비밀값은 문서에 기록하지 않습니다.
-
-```dotenv
-AIOPS_DATABASE_URL="host=<DB_HOST> port=<DB_PORT> dbname=<DB_NAME> user=<DB_USER>"
-PGPASSWORD="<DB_PASSWORD>"
-AIOPS_SOURCES_CONFIG=config/log_sources.yaml
-AIOPS_API_TOKEN=<GENERATED_SECRET>
-```
-
-| 설정                                              | 용도                                          |
-| ------------------------------------------------- | --------------------------------------------- |
-| `AIOPS_DATABASE_URL` · `PGPASSWORD`               | 보고서·작업 큐 DB 접속                        |
-| `AIOPS_METRICS_DATABASE_URL` | 선택 사항: 정기 응답시간 테이블이 있는 서비스 DB 읽기 접속 |
-| `AIOPS_SOURCES_CONFIG`                            | 수집 대상과 파일 경로 설정                    |
-| `AIOPS_DATA_DIR`                                  | 모든 실행에서 공유할 데이터 디렉터리          |
-| `AIOPS_API_TOKEN`                                 | Airflow·웹 서버가 API 호출 시 사용하는 비밀키 |
-| `AIOPS_API_HOST` · `AIOPS_API_PORT`               | API 수신 주소와 포트                          |
-| `AIOPS_WEB_HOST` · `AIOPS_WEB_PORT`               | 조회 웹 수신 주소와 포트                      |
-| `AIOPS_WEB_API_URL`                               | 웹 서버가 조회하는 API 주소                   |
-| `AIOPS_CODEX_BIN` · `AIOPS_MODEL`                 | Codex 실행 파일과 요청 모델                   |
-| `AIOPS_TIMEOUT_SECONDS` · `AIOPS_MAX_INPUT_BYTES` | 분석 시간과 입력 크기 한도                    |
-
-CLI는 `--env-file .env`를 지정할 때 파일을 읽으며 기존 환경변수가 우선합니다. 관리 스크립트는 `.env`를 사용합니다. 모델을 지정하지 않으면 CLI 기본 모델을 사용하고 실제 모델명을 추정해 기록하지 않습니다. 인증과 실행 방식은 [Provider 안내](docs/CODEX_PROVIDER.md)를 참고하세요.
+실행 환경에 필요한 연결 및 인증 설정은 별도로 관리합니다. 인증과 실행 방식은 [Provider 안내](docs/CODEX_PROVIDER.md)를 참고하세요.
 
 ## 운영 실행과 확인
 
@@ -203,7 +181,7 @@ PostgreSQL 모드의 `report run`은 큐 등록까지만 합니다. DB 설정이
 
 - **수집 범위:** `partial`은 일부 누락이나 읽기 한도가 있어도 배치가 저장됐다는 뜻입니다. 새 로그 0건과 수집 실패를 구분하고 `coverage`·경고를 확인합니다.
 - **시간 필터:** `--since`는 이번 증분 읽기의 필터이며 과거 구간 전체를 재수집하지 않습니다. 정기 수집에는 붙이지 않습니다.
-- **저장과 복구:** 수집 파일은 DB 등록이 실패해도 보존합니다. 같은 DB를 쓰는 실행은 같은 호스트와 `AIOPS_DATA_DIR`를 사용합니다. 체크포인트나 이전 배치를 임의로 삭제하지 않습니다.
+- **저장과 복구:** 같은 DB를 쓰는 실행은 동일한 호스트와 데이터 저장 경로를 사용합니다. 체크포인트나 이전 배치를 임의로 삭제하지 않습니다.
 - **민감정보:** 마스킹은 규칙 기반입니다. 최초 운영 배치를 검토한 뒤 외부 분석에 사용하고 `.env`·인증 파일·원본 로그·운영 결과를 커밋하지 않습니다.
 - **분석 실패:** 인증·사용량 제한·잘못된 결과는 자동 재시도하지 않습니다. 원인을 해결한 뒤 작업 상태에 맞게 재접수·재시도합니다.
 - **종료 코드:** `0`은 성공, `10`은 수집·입력의 불완전성, `11`은 DB 오류입니다. 분석 오류는 종류별 코드를 사용하며 상세 기준은 관련 기능 문서를 따릅니다.
@@ -213,8 +191,6 @@ PostgreSQL 모드의 `report run`은 큐 등록까지만 합니다. DB 설정이
 ```sh
 uv run pytest -q
 
-# 실제 Codex 호출이 필요한 경우에만 명시적으로 실행
-AIOPS_RUN_INTEGRATION=1 uv run pytest -q -m integration
 ```
 
 기본 테스트는 실제 Codex·PostgreSQL·네트워크·Docker daemon 없이 대역으로 실행합니다. 실제 PostgreSQL 검증은 [별도 opt-in 절차](docs/POSTGRES_WORKER.md)를 사용합니다.
@@ -240,6 +216,6 @@ AIOPS_RUN_INTEGRATION=1 uv run pytest -q -m integration
 
 ## 웹 로그인과 서비스 로그
 
-조회 웹은 `AIOPS_WEB_USERNAME`, `AIOPS_WEB_PASSWORD`, `AIOPS_WEB_SESSION_SECRET` 설정과 로그인이 필요합니다. 세션 키는 32자 이상의 임의 값으로 지정합니다. 로그인 후 서비스 로그 화면에서 최근 기록·실시간 추가·검색·수준 필터·일시정지를 사용할 수 있습니다. 기존 수집과 분리되며 Airflow 변경이나 DB 초기화는 필요 없습니다. [로그인·스트리밍 설정](docs/WEB.md#고정-계정-로그인과-서비스-로그)을 확인하고 `./restart.sh`로 반영하세요.
+조회 웹은 인증 설정과 로그인이 필요합니다. 로그인 후 최근 서비스 로그·실시간 추가·검색·수준 필터·일시정지를 사용할 수 있습니다. 기존 수집과 분리되며 Airflow 변경이나 DB 초기화는 필요 없습니다. 설정을 확인하고 재시작 스크립트로 반영하세요.
 
 보고서별 운영자 평가 입력·수정 이력 및 DB 적용 방법은 [분석 결과 평가](docs/EVALUATIONS.md)를 참고하세요.
