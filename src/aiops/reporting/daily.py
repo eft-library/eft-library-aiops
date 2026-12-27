@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 
 from aiops.collectors.models import Batch
+from aiops.reporting.next_memory import summarize_memory
 from aiops.reporting.periods import day_for
 from aiops.reporting.selection import IMPORTANCE, balanced_groups
 
@@ -41,6 +42,7 @@ def daily_input(collection, period, expected_services, interval):
     metric_stats, unknown = {}, 0
     api_routes = {}
     omitted_performance, invalid_performance = 0, 0
+    memory_events, invalid_memory = [], 0
     failures, warnings = Counter(), Counter()
     successful_slots = defaultdict(set)
     observed_slots = set()
@@ -83,6 +85,10 @@ def daily_input(collection, period, expected_services, interval):
             decoding_errors += int(bool(event.metadata.get("encoding_error")))
             total_events += 1
             counts[event.service][event.level] += 1
+            if event.metadata.get("next_memory"):
+                memory_events.append(event)
+            if event.metadata.get("next_memory_parse_failed"):
+                invalid_memory += 1
             if event.metadata.get("api_performance_parse_failed"):
                 invalid_performance += 1
             performance = event.metadata.get("api_performance")
@@ -289,4 +295,6 @@ def daily_input(collection, period, expected_services, interval):
         snapshot["limitations"].append(
             "API performance counts come from api_performance events and may overlap with access log counts."
         )
+    if memory_events or invalid_memory:
+        snapshot["next_memory"] = summarize_memory(memory_events, invalid_memory)
     return snapshot, manifest

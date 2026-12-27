@@ -27,6 +27,13 @@ Use each route's request count to qualify its p95. Access-log counts may cover t
 requests, so never add them together. Breakdown means use the supplied per-field sample
 counts. Timings may overlap, so they do not establish a breakdown of wall-clock latency
 or identify the individual external dependency. Account for omitted or invalid records.
+For next_memory, compare RSS and heapUsedAfterMajorGc within each process run in bytes.
+Use first_post_gc and last_post_gc only with at least two post_gc_samples. Null means
+no major GC in that interval. The heap value is the last observed major GC in the
+interval. Compare sampled RSS with traffic in the same interval, including requests
+and peakActive by image, static and other. Counts reset each report, active is a
+point value. Lifetime peak RSS can predate the day. Cite the matching event IDs.
+Report gaps, invalid events and omitted processes. RSS growth alone cannot prove a leak.
 A single sample cannot establish a trend; counter totals cannot establish per-second
 rates without intervals. nginx disk buffering alone does not establish a bottleneck.
 For each section use status ISSUES_OBSERVED for evidenced issues (with nonempty findings),

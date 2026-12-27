@@ -223,6 +223,72 @@ def test_daily_summarizes_fastapi_performance_without_recounting_access_logs(rep
     }]
 
 
+def test_next_memory_daily_uses_all_samples_and_separates_restarted_processes(reporting):
+    service, _ = reporting
+
+    def line(minute, uptime, rss, post_gc, requests):
+        sample = {
+            "pid": 123, "uptimeSeconds": uptime, "rss": rss, "peakRss": 950,
+            "heapTotal": 100, "heapUsed": 60, "external": 20, "arrayBuffers": 10,
+            "majorGcCount": 2 if post_gc is not None else 0,
+            "heapUsedAfterMajorGc": post_gc,
+            "traffic": {
+                "image": {"requests": 1, "active": 0, "peakActive": 1},
+                "static": {"requests": requests, "active": 0, "peakActive": min(requests, 6)},
+                "other": {"requests": 2, "active": 1, "peakActive": 2},
+            },
+        }
+        return f"[2026-10-27 09:{minute:02}:00 +0900] [next-memory] {json.dumps(sample)}"
+
+    lines = [
+        line(15, 900, 260, 33, 0),
+        line(0, 0, 123, None, 0),
+        line(5, 300, 300, 32, 10),
+        line(10, 600, 862, None, 110),
+        line(20, 0, 130, None, 0),
+    ]
+    events = list(normalize(
+        [(value, False) for value in lines], service="nextjs", path="2026-10-27.log",
+        timezone="Asia/Seoul", source_type="directory",
+    ))
+    assert all(event.level == "INFO" and not event.metadata["parse_failed"] for event in events)
+    add_batch(service, "batch-memory", events)
+    data = content(service.execute("daily", "2026-10-27"))
+    assert data["data_quality"]["complete"]
+    process, restarted = data["next_memory"]["processes"]
+    assert process["samples"] == 4
+    assert process["major_gc_count"] == 4
+    assert process["post_gc_samples"] == 2
+    assert process["first_post_gc"]["heapUsedAfterMajorGc"] == 32
+    assert process["last_post_gc"]["heapUsedAfterMajorGc"] == 33
+    assert process["max_sampled_rss"]["event_id"] == "batch-memory:evt-3"
+    assert process["max_sampled_rss"]["traffic"]["static"]["requests"] == 110
+    assert process["traffic"]["static"] == {"requests": 120, "peakActive": 6}
+    assert process["lifetime_peak_rss"] == 950
+    assert restarted["post_gc_samples"] == 0
+    assert "first_post_gc" not in restarted
+
+    memory = data["next_memory"]
+    limited = {"next_memory": memory, "limitations": []}
+    fitted = fit_input(limited, len(encoded(limited).encode()) - 1)
+    assert fitted["next_memory"]["omitted_processes"] == 1
+    assert fitted["next_memory"]["processes"] == [process]
+
+
+def test_invalid_next_memory_does_not_become_a_measurement(reporting):
+    service, _ = reporting
+    line = '[2026-10-27 09:00:00 +0900] [next-memory] {"rss":-1,"pid":true}'
+    events = list(normalize(
+        [(line, False)], service="nextjs", path="app.log",
+        timezone="Asia/Seoul", source_type="file",
+    ))
+    add_batch(service, "batch-invalid", events)
+    data = content(service.execute("daily", "2026-10-27"))
+    assert not data["data_quality"]["complete"]
+    assert data["next_memory"]["invalid_events"] == 1
+    assert data["next_memory"]["processes"] == []
+
+
 def test_unknown_timestamp_not_assigned_a_date(reporting):
     service, _ = reporting
     add_batch(service, "batch-unknown", [None])

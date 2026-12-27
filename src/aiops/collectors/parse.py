@@ -6,6 +6,8 @@ from datetime import timezone as datetime_timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from aiops.collectors.models import Event
 from aiops.collectors.redact import mask
 
@@ -62,6 +64,34 @@ def log_body(line):
         line,
     )
     return line[prefix.end() :] if prefix else line
+
+
+class RequestCounters(BaseModel):
+    model_config = ConfigDict(strict=True)
+    requests: int = Field(ge=0)
+    active: int = Field(ge=0)
+    peakActive: int = Field(ge=0)
+
+
+class NextTraffic(BaseModel):
+    image: RequestCounters
+    static: RequestCounters
+    other: RequestCounters
+
+
+class NextMemory(BaseModel):
+    model_config = ConfigDict(strict=True)
+    pid: int = Field(gt=0)
+    uptimeSeconds: int = Field(ge=0)
+    rss: int = Field(ge=0)
+    peakRss: int = Field(ge=0)
+    heapTotal: int = Field(ge=0)
+    heapUsed: int = Field(ge=0)
+    external: int = Field(ge=0)
+    arrayBuffers: int = Field(ge=0)
+    majorGcCount: int = Field(ge=0)
+    heapUsedAfterMajorGc: int | None = Field(ge=0)
+    traffic: NextTraffic
 
 
 def parse_api_performance(payload):
@@ -207,6 +237,18 @@ def normalize(lines, *, service: str, path: str, timezone: str, source_type: str
         level = level_match[1].upper() if level_match else "UNKNOWN"
         if FRAME_ERROR.match(body) or ERROR_CLASS.search(body):
             level = "ERROR"
+        memory = service == "nextjs" and body.lstrip().startswith("[next-memory]")
+        if memory:
+            payload = body.lstrip().removeprefix("[next-memory]")
+            try:
+                sample = NextMemory.model_validate_json(payload)
+                if (sample.majorGcCount == 0) != (sample.heapUsedAfterMajorGc is None):
+                    raise ValueError("Inconsistent major GC sample")
+                meta["next_memory"] = sample.model_dump()
+                level = "INFO"
+            except ValueError:
+                meta["next_memory_parse_failed"] = True
+                level = "UNKNOWN"
         if service == "nextjs" and level == "UNKNOWN":
             if body.lstrip().startswith("⚠"):
                 level = "WARNING"
@@ -258,9 +300,10 @@ def normalize(lines, *, service: str, path: str, timezone: str, source_type: str
                 meta["api_performance"] = parsed
             else:
                 meta["api_performance_parse_failed"] = True
-        status = HTTP.search(text) if not performance else None
-        npm = NPM_HTTP.search(text) if not performance else None
-        npm_access = NPM_ACCESS.match(first_line) if not performance else None
+        structured_sample = performance or memory
+        status = HTTP.search(text) if not structured_sample else None
+        npm = NPM_HTTP.search(text) if not structured_sample else None
+        npm_access = NPM_ACCESS.match(first_line) if not structured_sample else None
         if status or npm or npm_access:
             code = int(
                 (npm_access["pair"] or npm_access["single"])
@@ -274,7 +317,7 @@ def normalize(lines, *, service: str, path: str, timezone: str, source_type: str
                 level = "WARNING"
             elif level == "UNKNOWN" or npm_access:
                 level = "INFO"
-        latency = LATENCY.search(first_line) if not performance else None
+        latency = LATENCY.search(first_line) if not structured_sample else None
         trailing_latency = (
             FASTAPI_LATENCY.search(first_line)
             if service == "fastapi" and status

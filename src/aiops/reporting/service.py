@@ -10,6 +10,7 @@ from aiops.data_permissions import data_directory
 from aiops.providers.base import AnalysisRequest, ErrorKind, ProviderError
 from aiops.providers.validation import analyze_validated
 from aiops.reporting.daily import daily_input
+from aiops.reporting.next_memory import trim_memory
 from aiops.reporting.periods import for_period
 from aiops.reporting.selection import trim_daily_detail
 from aiops.reporting.store import encoded, open_report_store
@@ -34,6 +35,8 @@ def fit_input(snapshot, limit):
         elif snapshot.get("api_performance", {}).get("routes"):
             performance = snapshot["api_performance"]
             performance["omitted_requests"] += performance["routes"].pop()["request_count"]
+        elif trim_memory(snapshot.get("next_memory")):
+            continue
         elif snapshot.get("operator_evaluations", {}).get("items"):
             evaluation = snapshot["operator_evaluations"]
             evaluation["items"].pop()
@@ -164,6 +167,9 @@ def validate_references(result, snapshot):
                 ) or any(
                     route["request_count"] >= 2
                     for route in snapshot.get("api_performance", {}).get("routes", [])
+                ) or any(
+                    process["samples"] >= 2
+                    for process in snapshot.get("next_memory", {}).get("processes", [])
                 )
             ):
                 raise ProviderError(ErrorKind.OUTPUT, "Performance NO_ISSUES_OBSERVED requires sufficient measured performance data.")

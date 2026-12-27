@@ -103,6 +103,9 @@ The historical_report describes a completed DAILY period. Observations describe 
 bounded samples acquired NOW, not that historical period. Distinguish historical evidence,
 current observations, hypotheses, and missing evidence. A healthy current sample does not
 prove historical recovery or root cause. No observation means unknown, not healthy.
+For historical_next_memory, compare sampled RSS, post-major-GC heap and interval traffic
+within the same process run. Memory is in bytes. Null means no major GC in the interval.
+The lifetime peak may predate the report. RSS growth alone cannot establish a leak.
 Cite only the supplied parent report_id and observation_id values; use the parent report_id
 for historical evidence. Every finding must cite evidence. Do not invent a failure.
 Provide ordered checks with purpose, operator-review-only command (or SQL), interpretation

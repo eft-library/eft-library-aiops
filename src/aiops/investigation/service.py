@@ -1,5 +1,6 @@
 """Explicit second stage: bounded probes, typed model plan, additional probes, then operator handoff."""
 
+import copy
 import json
 import time
 from dataclasses import replace
@@ -17,6 +18,7 @@ from aiops.providers.base import AnalysisRequest, ErrorKind, ProviderError
 from aiops.providers.codex import CodexProvider
 from aiops.providers.progress import PublicProgress
 from aiops.providers.validation import analyze_validated
+from aiops.reporting.next_memory import trim_memory
 from aiops.storage.postgres import WORKER_LOCK, advisory_lock
 
 
@@ -67,6 +69,8 @@ def prepare_input(parent, observations, limit):
                         'Log tails and source scans are bounded; text may be masked/truncated.',
                         'No Kafka lag, Redis runtime statistics or application DB queries are performed without configured access.'],
     }
+    if source.get('next_memory'):
+        snapshot['historical_next_memory'] = copy.deepcopy(source['next_memory'])
     cap = min(limit, 90000)
     if len(encoded(snapshot).encode()) > cap:
         snapshot['limitations'].append('Input limit omitted observation details; unavailable or omitted is not healthy.')
@@ -76,6 +80,8 @@ def prepare_input(parent, observations, limit):
                 limit_log_text(observation['data'], 800, 'investigation_input_limit')
                 if observation['data'].get('truncated'):
                     observation['status'] = 'partial'
+        while len(encoded(snapshot).encode()) > cap and trim_memory(snapshot.get('historical_next_memory')):
+            pass
         while len(encoded(snapshot).encode()) > cap and snapshot['observations']:
             snapshot['observations'].pop()
         if len(encoded(snapshot).encode()) > cap:
@@ -114,6 +120,8 @@ def bound_snapshot(snapshot, limit):
         snapshot['limitations'].append('Input cap omitted historical examples or observation detail; omitted data is unknown, not healthy.')
         while len(encoded(snapshot).encode()) > cap and snapshot.get('historical_examples'):
             snapshot['historical_examples'].pop()
+        while len(encoded(snapshot).encode()) > cap and trim_memory(snapshot.get('historical_next_memory')):
+            pass
         while len(encoded(snapshot).encode()) > cap and snapshot['observations']:
             snapshot['observations'].pop()
     if len(encoded(snapshot).encode()) > cap:
