@@ -598,7 +598,10 @@ def test_mid_transaction_failure_rolls_back_catalogue_and_checkpoints(
 
 
 def test_configuration_profiles_are_loadable():
-    assert len(load_config(Path("config/log_sources.yaml")).sources) == 11
+    sources = load_config(Path("config/log_sources.yaml")).sources
+    assert len(sources) == 13
+    assert sources["kafka_web_log"].path == Path("/home/kafka/eft-library-kafka/logs/web-log")
+    assert sources["kafka_notification"].path == Path("/home/kafka/eft-library-kafka/logs/notification")
     assert len(load_config(Path("config/log_sources.fixture.yaml")).sources) == 4
 
 

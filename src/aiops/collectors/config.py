@@ -127,6 +127,16 @@ def load_config(path: Path) -> CollectionConfig:
             source.path = path.resolve().parent / source.path
         # Reject broad scans and known data stores even when running as root.
         target = source.path.resolve()
+        # Resolve only the broker's version link. The collectors still reject
+        # symlinks inside the installation, including log files and directories.
+        current = Path("/home/kafka/current")
+        if source.path in (current / "kafka.log", current / "logs") and current.is_symlink():
+            install = current.resolve(strict=True)
+            if install.parent != current.parent or not re.fullmatch(
+                r"kafka_2\.13-\d+\.\d+\.\d+", install.name
+            ):
+                raise ValueError("unsafe Kafka installation")
+            source.path = install / source.path.name
         forbidden = [
             Path(root).resolve()
             for root in ("/var/lib/docker", "/home/kafka/kraft-combined-logs")

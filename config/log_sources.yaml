@@ -50,14 +50,22 @@ sources:
     path: /var/log/redis/redis.log
   kafka:
     type: file
-    path: /home/kafka/kafka_2.13-4.1.1/kafka.log
+    path: /home/kafka/current/kafka.log
   kafka_detail:
     type: directory
-    path: /home/kafka/kafka_2.13-4.1.1/logs
+    path: /home/kafka/current/logs
     pattern: '*.log'
   kafka_consumer:
     type: directory
     path: /home/kafka/eft-library-kafka/logs
+    pattern: '*.log'
+  kafka_web_log:
+    type: directory
+    path: /home/kafka/eft-library-kafka/logs/web-log
+    pattern: '*.log'
+  kafka_notification:
+    type: directory
+    path: /home/kafka/eft-library-kafka/logs/notification
     pattern: '*.log'
   airflow:
     type: directory
