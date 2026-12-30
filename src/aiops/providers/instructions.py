@@ -33,6 +33,14 @@ no major GC in that interval. The heap value is the last observed major GC in th
 interval. Compare sampled RSS with traffic in the same interval, including requests
 and peakActive by image, static and other. Counts reset each report, active is a
 point value. Lifetime peak RSS can predate the day. Cite the matching event IDs.
+Use each run's array_buffers_drop before, after and delta for the largest arrayBuffers
+decrease between samples with all three active counts zero. Requests count the preceding
+five minutes. Cite both event IDs. Report unavailable comparisons explicitly. Null native
+measurements and deltas are unknown. Discuss swapBytes and its change, including missing
+values. When possible_glibc_retention is true, rising freeBytes and unchanged anonymousBytes
+suggest glibc may have retained freed space. Do not infer that all free space stayed in RAM.
+usedEstimateBytes estimates arenaBytes minus freeBytes. Never calculate fragmentation from
+differences between heap, buffer and RSS decreases.
 Report gaps, invalid events and omitted processes. RSS growth alone cannot prove a leak.
 A single sample cannot establish a trend; counter totals cannot establish per-second
 rates without intervals. nginx disk buffering alone does not establish a bottleneck.

@@ -1,5 +1,7 @@
 from collections import defaultdict
 
+TRAFFIC_GROUPS = ("image", "static", "other")
+
 
 def point(event):
     sample = event.metadata["next_memory"]
@@ -7,12 +9,69 @@ def point(event):
         "at": event.timestamp.isoformat(),
         "uptimeSeconds": sample["uptimeSeconds"],
         "rss": sample["rss"],
+        "heapTotal": sample["heapTotal"],
+        "native": sample.get("native"),
         "heapUsed": sample["heapUsed"],
         "heapUsedAfterMajorGc": sample["heapUsedAfterMajorGc"],
         "external": sample["external"],
         "arrayBuffers": sample["arrayBuffers"],
         "traffic": sample["traffic"],
         "event_id": event.event_id,
+    }
+
+
+def comparison_point(event):
+    sample = event.metadata["next_memory"]
+    native = sample.get("native") or {}
+    glibc = native.get("glibc") or {}
+    smaps = native.get("smaps") or {}
+    return {
+        "at": event.timestamp.isoformat(),
+        "event_id": event.event_id,
+        "rss": sample["rss"],
+        "heapTotal": sample["heapTotal"],
+        "arrayBuffers": sample["arrayBuffers"],
+        "freeBytes": glibc.get("freeBytes"),
+        "mmapBytes": glibc.get("mmapBytes"),
+        "anonymousBytes": smaps.get("anonymousBytes"),
+        "swapBytes": smaps.get("swapBytes"),
+    }
+
+
+def compare_buffer_drop(events):
+    # Keep the highest idle sample so far to find the largest drop in one pass.
+    highest = None
+    best_drop = 0
+    pair = None
+    for event in events:
+        sample = event.metadata["next_memory"]
+        if any(sample["traffic"][group]["active"] for group in TRAFFIC_GROUPS):
+            continue
+        buffers = sample["arrayBuffers"]
+        if highest is None or buffers > highest:
+            highest = buffers
+            peak = event
+        elif event.timestamp > peak.timestamp and highest - buffers > best_drop:
+            best_drop = highest - buffers
+            pair = (peak, event)
+
+    if pair is None:
+        return {"status": "unavailable"}
+    before, after = map(comparison_point, pair)
+    delta = {
+        key: after[key] - value if value is not None and after[key] is not None else None
+        for key, value in before.items()
+        if key not in ("at", "event_id")
+    }
+    retention = None
+    if delta["freeBytes"] is not None and delta["anonymousBytes"] is not None:
+        retention = delta["freeBytes"] > 0 and delta["anonymousBytes"] == 0
+    return {
+        "status": "compared",
+        "before": before,
+        "after": after,
+        "delta": delta,
+        "possible_glibc_retention": retention,
     }
 
 
@@ -26,6 +85,7 @@ def summarize_process(events):
         "first": point(events[0]),
         "last": point(events[-1]),
         "max_sampled_rss": point(peak),
+        "array_buffers_drop": compare_buffer_drop(events),
         "lifetime_peak_rss": max(sample["peakRss"] for sample in samples),
         "major_gc_count": sum(sample["majorGcCount"] for sample in samples),
         "post_gc_samples": len(gc_events),
@@ -34,7 +94,7 @@ def summarize_process(events):
                 "requests": sum(sample["traffic"][group]["requests"] for sample in samples),
                 "peakActive": max(sample["traffic"][group]["peakActive"] for sample in samples),
             }
-            for group in ("image", "static", "other")
+            for group in TRAFFIC_GROUPS
         },
     }
     if gc_events:

@@ -90,6 +90,16 @@ def report_detail(settings, report_id):
     for metric in source.get("metrics", []):
         for evidence_id in metric.get("evidence_ids", []):
             evidence[evidence_id] = metric
+    memory = source.get("next_memory")
+    for process in (memory or {}).get("processes", []):
+        for key in ("first", "last", "max_sampled_rss", "first_post_gc", "last_post_gc"):
+            if key in process:
+                point = process[key]
+                evidence.setdefault(point["event_id"], point)
+        comparison = process.get("array_buffers_drop", {})
+        if comparison.get("status") == "compared":
+            for point in (comparison["before"], comparison["after"]):
+                evidence.setdefault(point["event_id"], point)
     for service in source.get("scheduled_health_probes", {}).get("services", []):
         for evidence_id in service.get("evidence_ids", []):
             evidence[evidence_id] = {**service, "unit": "ms", "scope": "Scheduled five-minute health probe, not all user requests."}
@@ -99,6 +109,7 @@ def report_detail(settings, report_id):
         **report_summary(row), "result": result, "investigations": investigations,
         "data_quality": source.get("data_quality", {}),
         "scheduled_health_probes": source.get("scheduled_health_probes"),
+        "next_memory": memory,
         "operator_evaluations": source.get("operator_evaluations"),
         "totals": source.get("totals", source.get("observed_totals", {})),
         "source_batch_count": source.get("source_batch_count"),

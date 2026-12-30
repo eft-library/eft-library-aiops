@@ -106,6 +106,10 @@ prove historical recovery or root cause. No observation means unknown, not healt
 For historical_next_memory, compare sampled RSS, post-major-GC heap and interval traffic
 within the same process run. Memory is in bytes. Null means no major GC in the interval.
 The lifetime peak may predate the report. RSS growth alone cannot establish a leak.
+Use array_buffers_drop for the idle comparison when available. Treat null native values
+as unknown. If possible_glibc_retention is true, consider glibc retaining freed space
+and check swapBytes. Do not assume all free space stayed in RAM. usedEstimateBytes is
+arenaBytes minus freeBytes. Never infer fragmentation size from heap, buffer and RSS drops.
 Cite only the supplied parent report_id and observation_id values; use the parent report_id
 for historical evidence. Every finding must cite evidence. Do not invent a failure.
 Provide ordered checks with purpose, operator-review-only command (or SQL), interpretation

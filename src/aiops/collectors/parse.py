@@ -79,6 +79,28 @@ class NextTraffic(BaseModel):
     other: RequestCounters
 
 
+class GlibcMemory(BaseModel):
+    model_config = ConfigDict(strict=True)
+    arenas: int = Field(ge=0)
+    arenaBytes: int = Field(ge=0)
+    freeBytes: int = Field(ge=0)
+    usedEstimateBytes: int = Field(ge=0)
+    mmapBytes: int = Field(ge=0)
+
+
+class SmapsMemory(BaseModel):
+    model_config = ConfigDict(strict=True)
+    rssBytes: int | None = Field(default=None, ge=0)
+    anonymousBytes: int | None = Field(default=None, ge=0)
+    privateDirtyBytes: int | None = Field(default=None, ge=0)
+    swapBytes: int | None = Field(default=None, ge=0)
+
+
+class NativeMemory(BaseModel):
+    glibc: GlibcMemory | None = None
+    smaps: SmapsMemory | None = None
+
+
 class NextMemory(BaseModel):
     model_config = ConfigDict(strict=True)
     pid: int = Field(gt=0)
@@ -92,6 +114,7 @@ class NextMemory(BaseModel):
     majorGcCount: int = Field(ge=0)
     heapUsedAfterMajorGc: int | None = Field(ge=0)
     traffic: NextTraffic
+    native: NativeMemory | None = None
 
 
 def parse_api_performance(payload):

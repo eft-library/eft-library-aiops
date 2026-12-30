@@ -262,6 +262,9 @@ def test_next_memory_daily_uses_all_samples_and_separates_restarted_processes(re
     assert process["first_post_gc"]["heapUsedAfterMajorGc"] == 32
     assert process["last_post_gc"]["heapUsedAfterMajorGc"] == 33
     assert process["max_sampled_rss"]["event_id"] == "batch-memory:evt-3"
+    assert process["max_sampled_rss"]["heapTotal"] == 100
+    assert process["first"]["native"] is None
+    assert process["array_buffers_drop"]["status"] == "unavailable"
     assert process["max_sampled_rss"]["traffic"]["static"]["requests"] == 110
     assert process["traffic"]["static"] == {"requests": 120, "peakActive": 6}
     assert process["lifetime_peak_rss"] == 950
@@ -273,6 +276,69 @@ def test_next_memory_daily_uses_all_samples_and_separates_restarted_processes(re
     fitted = fit_input(limited, len(encoded(limited).encode()) - 1)
     assert fitted["next_memory"]["omitted_processes"] == 1
     assert fitted["next_memory"]["processes"] == [process]
+
+
+def test_next_memory_idle_buffer_drop_with_partial_native_data(reporting):
+    service, _ = reporting
+
+    def line(minute, uptime, buffers, native, busy=None):
+        sample = {
+            "pid": 123, "uptimeSeconds": uptime, "rss": 900 - minute,
+            "peakRss": 900, "heapTotal": 100 + minute, "heapUsed": 60,
+            "external": 200, "arrayBuffers": buffers, "majorGcCount": 0,
+            "heapUsedAfterMajorGc": None, "native": native,
+            "traffic": {
+                group: {"requests": 12, "active": int(group == busy), "peakActive": 3}
+                for group in ("image", "static", "other")
+            },
+        }
+        return f"[2026-10-27 09:{minute:02}:00 +0900] [next-memory] {json.dumps(sample)}"
+
+    def native(free, swap):
+        return {
+            "glibc": {"arenas": 2, "arenaBytes": 500, "freeBytes": free,
+                      "usedEstimateBytes": 500 - free, "mmapBytes": 30},
+            "smaps": {"rssBytes": 850, "anonymousBytes": 700,
+                      "privateDirtyBytes": None, "swapBytes": swap},
+        }
+
+    lines = [
+        line(0, 300, 90, native(10, 0)),
+        line(5, 600, 150, native(20, 0)),
+        line(10, 900, 0, None, "image"),
+        line(15, 1200, 0, None, "static"),
+        line(20, 1500, 0, None, "other"),
+        line(25, 1800, 40, native(120, 8)),
+        line(30, 0, 30, {"glibc": None, "smaps": native(0, None)["smaps"]}),
+        line(35, 300, 10, {"glibc": native(10, 0)["glibc"], "smaps": None}),
+    ]
+    events = list(normalize(
+        [(value, False) for value in reversed(lines)], service="nextjs", path="app.log",
+        timezone="Asia/Seoul", source_type="file",
+    ))
+    add_batch(service, "batch-native", events)
+    memory = content(service.execute("daily", "2026-10-27"))["next_memory"]
+    assert memory["invalid_events"] == 0
+    process, restarted = memory["processes"]
+    assert process["last"]["native"] == native(120, 8)
+    drop = process["array_buffers_drop"]
+    assert drop["status"] == "compared"
+    assert drop["before"]["event_id"] == "batch-native:evt-6"
+    assert drop["after"]["event_id"] == "batch-native:evt-2"
+    assert drop["before"]["at"] == "2026-10-27T09:05:00+09:00"
+    assert drop["after"]["at"] == "2026-10-27T09:25:00+09:00"
+    assert drop["before"]["swapBytes"] == 0
+    assert drop["delta"] == {
+        "rss": -20, "heapTotal": 20, "arrayBuffers": -110, "freeBytes": 100,
+        "mmapBytes": 0, "anonymousBytes": 0, "swapBytes": 8,
+    }
+    assert drop["possible_glibc_retention"] is True
+    partial = restarted["array_buffers_drop"]
+    assert partial["delta"]["arrayBuffers"] == -20
+    assert all(partial["delta"][key] is None for key in (
+        "freeBytes", "mmapBytes", "anonymousBytes", "swapBytes",
+    ))
+    assert partial["possible_glibc_retention"] is None
 
 
 def test_invalid_next_memory_does_not_become_a_measurement(reporting):

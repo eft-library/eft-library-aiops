@@ -201,6 +201,37 @@ function allEvidence(data) {
  }
  return `<section class="panel all-evidence-panel" id="all-evidence"><div class="panel-heading"><h2>전체 근거 모아보기<span class="sub">이 보고서와 연결된 심화 조사에 포함된 근거입니다. 전체 원본 로그는 아닙니다.</span></h2></div>${blocks.length?`<details class="all-evidence"><summary>전체 근거 펼치기 · 한 번에 드래그해서 읽거나 복사할 수 있습니다</summary><pre tabindex="0" aria-label="전체 근거 텍스트">${esc(blocks.join('\n\n────────────────────────────────\n\n'))}</pre></details>`:empty('모아볼 근거가 없습니다','보고서 입력에 포함된 근거가 있으면 이곳에 표시합니다.')}</section>`;
 }
+function nextMemory(data) {
+ const memory=data.next_memory;
+ if(!memory)return '';
+ const fields=['rss','heapTotal','arrayBuffers','freeBytes','mmapBytes','anonymousBytes','swapBytes'];
+ const runs=memory.processes.map(run=>{
+  const drop=run.array_buffers_drop;
+  const title=`PID ${num(run.pid)} · ${stamp(run.first.at)}부터 ${num(run.samples)}개 표본`;
+  if(drop?.status!=='compared'){
+   return `<p class="section-unavailable">${title} · ${drop?'조건에 맞는 두 시점이 없어 비교할 수 없습니다.':'이 보고서에는 비교 결과가 없습니다.'}</p>`;
+  }
+  const {before,after,delta}=drop;
+  const rows=fields.map(field=>{
+   const change=delta[field];
+   return `<tr><td>${field}</td><td>${num(before[field])}</td><td>${num(after[field])}</td><td>${change>0?'+':''}${num(change)}</td></tr>`;
+  }).join('');
+  const header=(label,point)=>`<th>${label} · ${stamp(point.at)}<br>${esc(point.event_id)}</th>`;
+  const swap=delta.swapBytes===null?'swapBytes 변화는 확인할 수 없습니다.':
+   delta.swapBytes===0?'swapBytes는 유지됐습니다.':`swapBytes는 ${num(Math.abs(delta.swapBytes))}바이트 ${delta.swapBytes>0?'증가':'감소'}했습니다.`;
+  const note=drop.possible_glibc_retention?
+   `<p class="no-data-note">freeBytes가 늘고 anonymousBytes가 유지돼 glibc가 해제된 공간을 계속 보유했을 가능성이 있습니다. ${swap} 빈 공간 전체가 RAM에 남았는지는 확인할 수 없습니다.</p>`:'';
+  return `<div class="table-wrap"><table class="data-table">
+   <caption class="table-foot">${title}</caption>
+   <thead><tr><th>항목</th>${header('전',before)}${header('후',after)}<th>증감량</th></tr></thead>
+   <tbody>${rows}</tbody></table></div>${note}`;
+ }).join('');
+ return `<section class="panel table-section">
+  <div class="panel-heading"><h2>Next.js 메모리 비교<span class="sub">실행 구간별로 활성 요청이 없는 두 시점 사이의 최대 arrayBuffers 감소를 비교합니다. 한국 시간 · 바이트 · —는 미측정</span></h2></div>
+  ${runs || '<p class="section-unavailable">비교할 수 있는 표본이 없습니다.</p>'}
+  ${memory.invalid_events || memory.omitted_processes?`<p class="no-data-note">형식 오류 ${num(memory.invalid_events)}건 · 생략된 실행 구간 ${num(memory.omitted_processes)}개</p>`:''}
+ </section>`;
+}
 function scheduledHealth(data) {
  const summary=data.scheduled_health_probes;
  if(!summary)return '';
@@ -300,7 +331,7 @@ async function detailPage(id,ticket) {
  <div class="detail-layout"><div class="detail-main"><section class="panel detail-summary" id="report-overview"><div class="detail-period">${esc(period(data))} <span class="muted">· Asia/Seoul</span></div><h2>분석 요약</h2>${badge(report?.severity)}<p>${esc(report?.summary || (data.status==='FAILED'?'분석을 완료하지 못했습니다. 작업 현황에서 오류를 확인하세요.':'아직 완료된 분석 결과가 없습니다.'))}</p></section>
  <section class="panel"><div class="panel-heading"><h2>주요 발견 사항<span class="sub">${num(report?.findings?.length || 0)}개의 항목 · 관측 사실과 가설을 구분해 확인하세요.</span></h2></div>${report?.findings?.length?report.findings.map((finding,index)=>`<article class="finding"><div class="finding-head"><span class="finding-index">${String(index+1).padStart(2,'0')}</span><h3>${esc(finding.issue)}</h3></div><div class="finding-body"><h4>원인 가설</h4><p>${esc(finding.hypothesis)}</p><h4>확인 권고</h4><ul>${finding.recommended_checks.map(check=>`<li>${esc(check)}</li>`).join('')}</ul><h4>분석 근거 · 펼쳐서 보기</h4>${finding.evidence_ids.map(eid=>evidenceDisplay(eid,data)).join('')}</div></article>`).join(''):empty('표시할 발견 사항이 없습니다','분석 결과가 생성되면 근거와 함께 확인할 수 있습니다.')}</section>
  ${evaluationRollup(data)}
- ${daily?specialistSection('incident_analysis','장애 분석',data)+specialistSection('performance_analysis','성능 분석',data)+scheduledHealth(data)+investigationSection(data):''}
+ ${daily?specialistSection('incident_analysis','장애 분석',data)+specialistSection('performance_analysis','성능 분석',data)+nextMemory(data)+scheduledHealth(data)+investigationSection(data):''}
  <section class="panel limitations" id="report-limitations"><h2>분석 한계 및 참고 사항</h2><ul>${(report?.limitations?.length?report.limitations:data.input_limitations || []).map(line=>`<li>${esc(line)}</li>`).join('') || '<li>등록된 참고 사항이 없습니다.</li>'}</ul></section></div>
  <aside class="detail-side"><section class="panel"><h3>보고서 정보</h3>${metadata([['분석 유형',esc(kinds[data.kind])],['수정 버전',`v${String(data.revision).padStart(4,'0')}`],['생성 시각',esc(stamp(data.created_at))],['완료 시각',esc(stamp(data.completed_at))],['분석 모델',esc(data.result?.model || '—')],['자동 변경',data.result?'수행하지 않음':'—'],['관측 이벤트',num(data.totals?.events)+'건'],...(data.error?[['오류',`<span class="error-code">${esc(data.error)}</span>`]]:[])])}</section>
  <section class="panel"><h3>데이터 수집 품질</h3>${badge(data.coverage_complete?'collected':qualitySummary(data).attention?'partial':'continuing',qualityText(data))}<div class="progress-track"><div class="progress-fill" style="width:${ratio}%"></div></div><div class="coverage-label"><span>${daily?'수집 실행 구간':'완료된 일일 보고서'}</span><span>${num(observed)} / ${num(expected)}</span></div><div class="quality-grid"><div class="quality-metric"><strong>${num(daily?data.source_batch_count:quality.missing_dates?.length)}</strong>${daily?'입력 배치':'누락 날짜'}</div><div class="quality-metric"><strong>${num(daily?quality.unclassified_level_events:quality.incomplete_daily_reports?.length)}</strong>${daily?'미분류 이벤트':'불완전 일일'}</div><div class="quality-metric"><strong>${num(daily?quality.encoding_error_events:quality.outdated_report_ids?.length)}</strong>${daily?'인코딩 오류':'추가 자료 있는 일일'}</div></div><p class="service-message">${esc(qualitySummary(data).detail)}</p>${daily?qualityDetails(data):''}</section>
