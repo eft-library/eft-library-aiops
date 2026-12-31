@@ -148,9 +148,11 @@ SQLite가 보고서의 원본이며 JSON 파일은 조회/검토용 출력이다
 
 각 표본에는 `heapTotal`과 Linux의 `native` 측정값을 포함한다. 이전 로그의 `native`, 수집에 실패한 `glibc` 또는 `smaps`, 누락된 개별 측정값은 `null`로 기록한다. `glibc.arenas`는 개수이며 `usedEstimateBytes`는 `arenaBytes - freeBytes`로 계산한 추정치다.
 
+`native.allocator`는 프론트가 기록한 `jemalloc` 또는 `glibc`다. 이전 로그에서 할당자 정보가 없으면 `null`이다. jemalloc을 사용하면 `glibc`는 `null`이며 `smaps`의 RSS, 익명 메모리, 비공유 변경 페이지와 스왑은 프로세스 전체를 기준으로 비교한다. `eventLoopP99Ms`는 직전 측정 구간의 이벤트 루프 지연 99백분위수이며 단위는 밀리초다. 첫 표본처럼 관측값이 없으면 `null`이다.
+
 일일 보고서 상세 화면과 API의 `next_memory.processes`에서 실행 구간별 `array_buffers_drop`을 확인할 수 있다. 이미지·정적 파일·기타 요청의 `active`가 모두 0인 두 시점 중 `arrayBuffers`가 가장 많이 줄어든 쌍을 선택한다. 직전 5분간 누적 건수인 `requests`는 선택 조건에서 제외한다. `before`와 `after`에는 시각, 근거 ID와 측정값을 담고 `delta`는 후 값에서 전 값을 뺀 결과다. 한쪽이라도 누락되면 해당 증감량은 `null`이다. 비교할 수 없으면 `status`는 `unavailable`이다.
 
-`freeBytes`가 증가하고 `anonymousBytes`가 유지되면 `possible_glibc_retention`을 표시한다. glibc가 해제된 공간을 보유했을 가능성을 검토할 때 `swapBytes` 변화도 확인한다. 빈 공간 전체의 RAM 잔류 여부는 이 측정값만으로 판단할 수 없다. 힙·버퍼·RSS 감소량의 차이로 단편화 크기를 계산하지 않는다.
+비교 시점 중 하나라도 jemalloc이면 `possible_glibc_retention`은 `null`이다. glibc 측정값이 있는 두 시점에서 `freeBytes`가 증가하고 `anonymousBytes`가 유지되면 `possible_glibc_retention`을 표시한다. glibc가 해제된 공간을 보유했을 가능성을 검토할 때 `swapBytes` 변화도 확인한다. 빈 공간 전체의 RAM 잔류 여부는 이 측정값만으로 판단할 수 없다. 힙·버퍼·RSS 감소량의 차이로 단편화 크기를 계산하지 않는다.
 
 주요 GC가 발생한 구간의 첫 표본과 마지막 표본을 비교한다. GC가 없던 구간의 힙 값은 `null`로 유지한다. 이미지·정적 파일·기타 요청 건수는 관측 구간별로 합산하고 최대 동시 처리 수는 구간별 최댓값을 사용한다. 누락된 구간은 추정하지 않는다. 형식 오류는 `invalid_events`에, 입력 크기 제한으로 생략한 실행 수는 `omitted_processes`에 기록한다. 심화 조사에서는 부모 보고서의 집계를 `historical_next_memory`로 전달한다.
 

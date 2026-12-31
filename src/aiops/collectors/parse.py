@@ -4,6 +4,7 @@ import re
 from datetime import datetime
 from datetime import timezone as datetime_timezone
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -97,6 +98,7 @@ class SmapsMemory(BaseModel):
 
 
 class NativeMemory(BaseModel):
+    allocator: Literal["glibc", "jemalloc"] | None = None
     glibc: GlibcMemory | None = None
     smaps: SmapsMemory | None = None
 
@@ -107,6 +109,7 @@ class NextMemory(BaseModel):
     uptimeSeconds: int = Field(ge=0)
     rss: int = Field(ge=0)
     peakRss: int = Field(ge=0)
+    eventLoopP99Ms: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     heapTotal: int = Field(ge=0)
     heapUsed: int = Field(ge=0)
     external: int = Field(ge=0)

@@ -281,12 +281,13 @@ def test_next_memory_daily_uses_all_samples_and_separates_restarted_processes(re
 def test_next_memory_idle_buffer_drop_with_partial_native_data(reporting):
     service, _ = reporting
 
-    def line(minute, uptime, buffers, native, busy=None):
+    def line(minute, uptime, buffers, native, busy=None, delay=None):
         sample = {
             "pid": 123, "uptimeSeconds": uptime, "rss": 900 - minute,
             "peakRss": 900, "heapTotal": 100 + minute, "heapUsed": 60,
             "external": 200, "arrayBuffers": buffers, "majorGcCount": 0,
             "heapUsedAfterMajorGc": None, "native": native,
+            "eventLoopP99Ms": delay,
             "traffic": {
                 group: {"requests": 12, "active": int(group == busy), "peakActive": 3}
                 for group in ("image", "static", "other")
@@ -296,10 +297,18 @@ def test_next_memory_idle_buffer_drop_with_partial_native_data(reporting):
 
     def native(free, swap):
         return {
+            "allocator": "glibc",
             "glibc": {"arenas": 2, "arenaBytes": 500, "freeBytes": free,
                       "usedEstimateBytes": 500 - free, "mmapBytes": 30},
             "smaps": {"rssBytes": 850, "anonymousBytes": 700,
                       "privateDirtyBytes": None, "swapBytes": swap},
+        }
+
+    def jemalloc(rss, dirty):
+        return {
+            "allocator": "jemalloc", "glibc": None,
+            "smaps": {"rssBytes": rss, "anonymousBytes": 700,
+                      "privateDirtyBytes": dirty, "swapBytes": 0},
         }
 
     lines = [
@@ -311,6 +320,8 @@ def test_next_memory_idle_buffer_drop_with_partial_native_data(reporting):
         line(25, 1800, 40, native(120, 8)),
         line(30, 0, 30, {"glibc": None, "smaps": native(0, None)["smaps"]}),
         line(35, 300, 10, {"glibc": native(10, 0)["glibc"], "smaps": None}),
+        line(40, 0, 100, jemalloc(800, 600), delay=25.5),
+        line(45, 300, 50, jemalloc(750, 550), delay=21.25),
     ]
     events = list(normalize(
         [(value, False) for value in reversed(lines)], service="nextjs", path="app.log",
@@ -319,18 +330,19 @@ def test_next_memory_idle_buffer_drop_with_partial_native_data(reporting):
     add_batch(service, "batch-native", events)
     memory = content(service.execute("daily", "2026-10-27"))["next_memory"]
     assert memory["invalid_events"] == 0
-    process, restarted = memory["processes"]
+    process, restarted, jemalloc_run = memory["processes"]
     assert process["last"]["native"] == native(120, 8)
     drop = process["array_buffers_drop"]
     assert drop["status"] == "compared"
-    assert drop["before"]["event_id"] == "batch-native:evt-6"
-    assert drop["after"]["event_id"] == "batch-native:evt-2"
+    assert drop["before"]["event_id"] == "batch-native:evt-8"
+    assert drop["after"]["event_id"] == "batch-native:evt-4"
     assert drop["before"]["at"] == "2026-10-27T09:05:00+09:00"
     assert drop["after"]["at"] == "2026-10-27T09:25:00+09:00"
     assert drop["before"]["swapBytes"] == 0
     assert drop["delta"] == {
         "rss": -20, "heapTotal": 20, "arrayBuffers": -110, "freeBytes": 100,
-        "mmapBytes": 0, "anonymousBytes": 0, "swapBytes": 8,
+        "mmapBytes": 0, "rssBytes": 0, "anonymousBytes": 0, "swapBytes": 8,
+        "privateDirtyBytes": None, "eventLoopP99Ms": None,
     }
     assert drop["possible_glibc_retention"] is True
     partial = restarted["array_buffers_drop"]
@@ -339,6 +351,16 @@ def test_next_memory_idle_buffer_drop_with_partial_native_data(reporting):
         "freeBytes", "mmapBytes", "anonymousBytes", "swapBytes",
     ))
     assert partial["possible_glibc_retention"] is None
+    assert restarted["first"]["native"]["allocator"] is None
+    assert jemalloc_run["last"]["native"] == jemalloc(750, 550)
+    assert jemalloc_run["max_sampled_rss"]["eventLoopP99Ms"] == 25.5
+    comparison = jemalloc_run["array_buffers_drop"]
+    assert comparison["before"]["allocator"] == comparison["after"]["allocator"] == "jemalloc"
+    assert comparison["delta"]["rssBytes"] == -50
+    assert comparison["delta"]["privateDirtyBytes"] == -50
+    assert comparison["delta"]["eventLoopP99Ms"] == -4.25
+    assert comparison["delta"]["freeBytes"] is None
+    assert comparison["possible_glibc_retention"] is None
 
 
 def test_invalid_next_memory_does_not_become_a_measurement(reporting):

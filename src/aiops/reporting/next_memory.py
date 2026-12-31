@@ -9,6 +9,7 @@ def point(event):
         "at": event.timestamp.isoformat(),
         "uptimeSeconds": sample["uptimeSeconds"],
         "rss": sample["rss"],
+        "eventLoopP99Ms": sample.get("eventLoopP99Ms"),
         "heapTotal": sample["heapTotal"],
         "native": sample.get("native"),
         "heapUsed": sample["heapUsed"],
@@ -28,12 +29,16 @@ def comparison_point(event):
     return {
         "at": event.timestamp.isoformat(),
         "event_id": event.event_id,
+        "allocator": native.get("allocator"),
         "rss": sample["rss"],
+        "eventLoopP99Ms": sample.get("eventLoopP99Ms"),
         "heapTotal": sample["heapTotal"],
         "arrayBuffers": sample["arrayBuffers"],
         "freeBytes": glibc.get("freeBytes"),
         "mmapBytes": glibc.get("mmapBytes"),
+        "rssBytes": smaps.get("rssBytes"),
         "anonymousBytes": smaps.get("anonymousBytes"),
+        "privateDirtyBytes": smaps.get("privateDirtyBytes"),
         "swapBytes": smaps.get("swapBytes"),
     }
 
@@ -61,10 +66,14 @@ def compare_buffer_drop(events):
     delta = {
         key: after[key] - value if value is not None and after[key] is not None else None
         for key, value in before.items()
-        if key not in ("at", "event_id")
+        if key not in ("at", "event_id", "allocator")
     }
     retention = None
-    if delta["freeBytes"] is not None and delta["anonymousBytes"] is not None:
+    if (
+        "jemalloc" not in (before["allocator"], after["allocator"])
+        and delta["freeBytes"] is not None
+        and delta["anonymousBytes"] is not None
+    ):
         retention = delta["freeBytes"] > 0 and delta["anonymousBytes"] == 0
     return {
         "status": "compared",

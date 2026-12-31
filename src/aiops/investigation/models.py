@@ -106,6 +106,9 @@ prove historical recovery or root cause. No observation means unknown, not healt
 For historical_next_memory, compare sampled RSS, post-major-GC heap and interval traffic
 within the same process run. Memory is in bytes. Null means no major GC in the interval.
 The lifetime peak may predate the report. RSS growth alone cannot establish a leak.
+Check native.allocator. For jemalloc, glibc is null by design. Use smaps for process
+memory, not allocator totals. eventLoopP99Ms is the interval's 99th percentile event
+loop delay in milliseconds. Null means unmeasured. Do not average interval percentiles.
 Use array_buffers_drop for the idle comparison when available. Treat null native values
 as unknown. If possible_glibc_retention is true, consider glibc retaining freed space
 and check swapBytes. Do not assume all free space stayed in RAM. usedEstimateBytes is

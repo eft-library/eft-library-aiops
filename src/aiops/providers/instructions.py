@@ -33,6 +33,10 @@ no major GC in that interval. The heap value is the last observed major GC in th
 interval. Compare sampled RSS with traffic in the same interval, including requests
 and peakActive by image, static and other. Counts reset each report, active is a
 point value. Lifetime peak RSS can predate the day. Cite the matching event IDs.
+Identify native.allocator when available. For jemalloc, glibc is null by design.
+Compare smaps RSS, anonymous, private dirty and swap bytes without attributing them
+to a specific allocator. eventLoopP99Ms is the interval's 99th percentile event loop
+delay in milliseconds. Null means unmeasured. Do not average interval percentiles.
 Use each run's array_buffers_drop before, after and delta for the largest arrayBuffers
 decrease between samples with all three active counts zero. Requests count the preceding
 five minutes. Cite both event IDs. Report unavailable comparisons explicitly. Null native

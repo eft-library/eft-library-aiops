@@ -204,17 +204,22 @@ function allEvidence(data) {
 function nextMemory(data) {
  const memory=data.next_memory;
  if(!memory)return '';
- const fields=['rss','heapTotal','arrayBuffers','freeBytes','mmapBytes','anonymousBytes','swapBytes'];
+ const fields=['rss','heapTotal','arrayBuffers','rssBytes','anonymousBytes','privateDirtyBytes','swapBytes','eventLoopP99Ms'];
  const runs=memory.processes.map(run=>{
   const drop=run.array_buffers_drop;
-  const title=`PID ${num(run.pid)} · ${stamp(run.first.at)}부터 ${num(run.samples)}개 표본`;
+  const allocator=run.last?.native?.allocator;
+  const title=`PID ${num(run.pid)}${allocator?' · '+esc(allocator):''} · ${stamp(run.first.at)}부터 ${num(run.samples)}개 표본`;
   if(drop?.status!=='compared'){
    return `<p class="section-unavailable">${title} · ${drop?'조건에 맞는 두 시점이 없어 비교할 수 없습니다.':'이 보고서에는 비교 결과가 없습니다.'}</p>`;
   }
   const {before,after,delta}=drop;
-  const rows=fields.map(field=>{
+  const metrics=before.allocator==='jemalloc' && after.allocator==='jemalloc'
+   ? fields : [...fields,'freeBytes','mmapBytes'];
+  const rows=metrics.map(field=>{
+   if(!(field in delta))return '';
    const change=delta[field];
-   return `<tr><td>${field}</td><td>${num(before[field])}</td><td>${num(after[field])}</td><td>${change>0?'+':''}${num(change)}</td></tr>`;
+   const label=field==='rssBytes'?'smaps.rssBytes':field;
+   return `<tr><td>${label}</td><td>${num(before[field])}</td><td>${num(after[field])}</td><td>${change>0?'+':''}${num(change)}</td></tr>`;
   }).join('');
   const header=(label,point)=>`<th>${label} · ${stamp(point.at)}<br>${esc(point.event_id)}</th>`;
   const swap=delta.swapBytes===null?'swapBytes 변화는 확인할 수 없습니다.':
@@ -227,7 +232,7 @@ function nextMemory(data) {
    <tbody>${rows}</tbody></table></div>${note}`;
  }).join('');
  return `<section class="panel table-section">
-  <div class="panel-heading"><h2>Next.js 메모리 비교<span class="sub">실행 구간별로 활성 요청이 없는 두 시점 사이의 최대 arrayBuffers 감소를 비교합니다. 한국 시간 · 바이트 · —는 미측정</span></h2></div>
+  <div class="panel-heading"><h2>Next.js 메모리 비교<span class="sub">실행 구간별로 활성 요청이 없는 두 시점 사이의 최대 arrayBuffers 감소를 비교합니다. 한국 시간 · 메모리 단위는 바이트 · 이벤트 루프 지연 p99는 ms · —는 미측정</span></h2></div>
   ${runs || '<p class="section-unavailable">비교할 수 있는 표본이 없습니다.</p>'}
   ${memory.invalid_events || memory.omitted_processes?`<p class="no-data-note">형식 오류 ${num(memory.invalid_events)}건 · 생략된 실행 구간 ${num(memory.omitted_processes)}개</p>`:''}
  </section>`;
